@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: curl, mbstring, openssl, pdo_sqlite
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax prüfen
+        run: |
+          find src public bin tests -name '*.php' -print0 | xargs -0 -n1 php -l
+          node --input-type=module --check < public/assets/app.js
+          node --check connector/worker.mjs
+      - name: MoCuNotes prüfen
+        run: |
+          php tests/integration.php
+          node --test tests/connector.test.mjs

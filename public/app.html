@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6fb">
+  <title>MoCuNotes</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header id="top">
+    <a class="brand" href="/">MoCu<span>Notes</span></a>
+    <div id="account" class="toolbar" hidden>
+      <span id="account-name"></span>
+      <button id="manage-tokens" class="quiet">API-Zugänge</button>
+      <button id="manage-users" class="quiet" hidden>Zugänge</button>
+      <button id="logout" class="quiet">Abmelden</button>
+    </div>
+  </header>
+  <section id="welcome" class="welcome" hidden aria-labelledby="welcome-title">
+    <h1 id="welcome-title">Notizen, Aufgaben und Kalender für dein Team</h1>
+    <p id="welcome-message">Melde dich mit deinem Keycloak-Konto an.</p>
+    <a class="button primary" href="/auth/login">Mit Keycloak anmelden</a>
+  </section>
+  <main id="workspace" hidden>
+    <aside class="sidebar">
+      <div class="section-title"><h2>Bereiche</h2><button id="new-area" class="quiet" aria-label="Bereich anlegen" title="Bereich anlegen">＋</button></div>
+      <nav id="areas" aria-label="Bereiche"></nav>
+    </aside>
+    <section class="content" id="area-content" hidden>
+      <div class="section-title">
+        <h1 id="area-title"></h1>
+        <div class="toolbar">
+          <button id="members" class="quiet" hidden>Freigaben</button>
+          <button id="new-entry" class="primary">＋ Eintrag</button>
+        </div>
+      </div>
+      <nav id="views" aria-label="Ansichten">
+        <button data-view="note">Notizen</button><button data-view="task">Aufgaben</button>
+        <button data-view="calendar">Kalender</button><button data-view="archive">Archiv</button>
+      </nav>
+      <form id="filters" class="toolbar">
+        <label><span class="sr-only">Suchen</span><input id="query" type="search" placeholder="Titel oder Inhalt suchen"></label>
+        <label><span class="sr-only">Label filtern</span><input id="label" placeholder="Label filtern"></label>
+        <button class="quiet">Suchen</button>
+      </form>
+      <div id="calendar-toolbar" class="toolbar" hidden>
+        <button id="previous-month" class="quiet" aria-label="Voriger Monat">‹</button>
+        <h2 id="month-title"></h2>
+        <button id="next-month" class="quiet" aria-label="Nächster Monat">›</button>
+        <label><span class="sr-only">Kalender filtern</span><select id="calendar-filter"></select></label>
+        <button id="calendar-settings" class="quiet">Kalender verwalten</button>
+      </div>
+      <div id="results"></div>
+      <button id="more" class="quiet" hidden>Weitere Einträge laden</button>
+    </section>
+    <section id="no-area" class="content" hidden><h1>Gemeinsam organisieren</h1><p>Lege einen Bereich an oder lass dich zu einem Bereich einladen.</p><button id="first-area" class="primary">Bereich anlegen</button></section>
+  </main>
+  <output id="notice" role="status" aria-live="polite"></output>
+  <dialog id="dialog">
+    <div class="section-title">
+      <h2 id="dialog-title"></h2>
+      <button id="dialog-close" class="quiet" aria-label="Schließen">×</button>
+    </div>
+    <p id="dialog-error" role="alert" hidden></p>
+    <div id="dialog-body"></div>
+  </dialog>
+</body>
+</html>
