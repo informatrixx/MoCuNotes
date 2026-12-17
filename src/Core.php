@@ -80,6 +80,15 @@ function env(string $key, string $default = ''): string
     return $value === false ? $default : $value;
 }
 
+function basePath(): string
+{
+    $path = parse_url(env('MOCU_BASE_URL'), PHP_URL_PATH);
+    if ($path === false || ($path !== null && !preg_match('~^(?:/[A-Za-z0-9_-]+)*/?$~D', $path))) {
+        throw new RuntimeException('Ungültiger Basispfad');
+    }
+    return rtrim($path ?? '', '/');
+}
+
 function id(): string
 {
     return bin2hex(random_bytes(16));

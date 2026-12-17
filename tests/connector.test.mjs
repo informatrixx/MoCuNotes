@@ -31,3 +31,52 @@ test('wrong caller and wrong argument cannot send an upstream request', async ()
     globalThis.fetch = original;
   }
 });
+
+test('area lookup uses a supported redirect mode and refuses redirects', async () => {
+  const env = {MOCU_SITE_OWNER: 'owner', MOCU_API_TOKEN: 'mcn_' + 'a'.repeat(64)};
+  const original = globalThis.fetch;
+  const upstreamRequests = [];
+  let upstreamResponse = Response.json({items: [{id: 'area', name: 'Test'}]});
+  globalThis.fetch = async (url, options) => {
+    upstreamRequests.push({url, redirect: options.redirect});
+    return upstreamResponse;
+  };
+  try {
+    const params = {name: 'list_areas', arguments: {}};
+    const lookup = (await rpc('tools/call', params, 'owner', env)).result;
+    assert.deepEqual(lookup.structuredContent, {items: [{id: 'area', name: 'Test'}]});
+
+    upstreamResponse = Response.redirect('https://other.example/areas');
+    const redirected = (await rpc('tools/call', params, 'owner', env)).result;
+    assert.equal(redirected.isError, true);
+    assert.match(redirected.content[0].text, /unexpected redirect/);
+    assert.deepEqual(upstreamRequests, Array.from({length: 2}, () => ({
+      url: 'https://notes.mocu.at/api/v1/areas',
+      redirect: 'manual',
+    })));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('selected attachment returns one MCP image, list only returns metadata', async () => {
+  const env = {MOCU_SITE_OWNER: 'owner', MOCU_API_TOKEN: 'mcn_' + 'a'.repeat(64)};
+  const original = globalThis.fetch;
+  const args = {area_id:'a'.repeat(32), entry_id:'b'.repeat(32)};
+  const attachment_id = 'c'.repeat(32);
+  const items = [{id: attachment_id, name:'photo.jpg', size:3, preview:1}];
+  const base = 'https://notes.mocu.at/api/v1/areas/' + args.area_id + '/entries/' + args.entry_id + '/attachments';
+  globalThis.fetch = async url => {
+    if (url === base) return Response.json({items});
+    assert.equal(url, base + '/' + attachment_id + '/image');
+    return new Response(new Uint8Array([255,216,255]), {headers:{'Content-Type':'image/jpeg'}});
+  };
+  try {
+    const list = await rpc('tools/call', {name:'list_attachments', arguments:args}, 'owner', env);
+    assert.deepEqual(list.result.structuredContent.items, items);
+    const image = await rpc('tools/call', {name:'get_attachment_image', arguments:{...args, attachment_id}}, 'owner', env);
+    assert.deepEqual(image.result.content, [{type:'image', mimeType:'image/jpeg', data:'/9j/'}]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
