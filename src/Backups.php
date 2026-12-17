@@ -63,7 +63,7 @@ final class Backups
             foreach ($catalog as $key => $started) {
                 $this->db->exec('INSERT INTO storage_backups VALUES (?,?)', [$key, $started]);
             }
-            // A draft in a restored snapshot may be attached in a newer backup.
+            // Start quarantine once for expired drafts and restored deletion markers.
             $this->db->exec("UPDATE attachments SET state='removed', removed_at=?
                 WHERE (state IN ('ready','uploading') AND created_at < ?) OR (state='removed' AND removed_at IS NULL)",
                 [gmdate('Y-m-d\TH:i:s\Z', $time), gmdate('Y-m-d\TH:i:s\Z', $time - 86400)]);
@@ -95,6 +95,9 @@ final class Backups
                     $this->store->get(Attachments::key($file['area_id'],$file['id'],$kind), $kind === 'original' ? $file['digest'] : null);
                 }
             }
+            // A later restore may have reattached these files in still-retained backups.
+            // Defer the new retention window until this copy first runs nightly.
+            $snapshot->exec("UPDATE attachments SET removed_at=NULL WHERE state='removed'");
         } catch (\Throwable $failure) {
             unlink($target);
             throw $failure;
