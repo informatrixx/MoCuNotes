@@ -5,13 +5,16 @@ namespace MoCuNotes;
 
 final class Backups
 {
-    public function __construct(private Db $db, private Storage $store) {}
+    private const KEY = '~^backups/database/([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z)-([a-f0-9]{64})\.sqlite$~D';
+
+    public function __construct(private Db $db, private Storage $store, private ?\Closure $clock = null) {}
 
     public function nightly(string $path): string
     {
         $lock = fopen($path . '.backup.lock', 'c');
         if (!flock($lock, LOCK_EX | LOCK_NB)) throw new Problem(409, 'Sicherung läuft bereits');
-        $started = now();
+        $time = $this->clock ? ($this->clock)() : time();
+        $started = gmdate('Y-m-d\TH:i:s\Z', $time);
         $temp = tempnam(dirname($path), 'snapshot-');
         try {
             $this->db->exec('VACUUM INTO ?', [$temp]);
@@ -22,11 +25,10 @@ final class Backups
             $key = 'backups/database/' . str_replace(':','',$started) . '-' . $digest . '.sqlite';
             $this->store->put($key, $temp);
             $this->store->get($key, $digest);
-            $this->db->exec('INSERT OR IGNORE INTO storage_backups VALUES (?,?)', [$key,$started]);
         } finally {
             unlink($temp);
         }
-        $this->cleanup();
+        $this->cleanup($key, $time);
         return $key;
     }
 
@@ -37,18 +39,36 @@ final class Backups
         }
     }
 
-    private function cleanup(): void
+    private function cleanup(string $current, int $time): void
     {
-        $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - 30*86400);
-        foreach ($this->db->all('SELECT object_key FROM storage_backups WHERE started_at < ?', [$cutoff]) as $backup) {
-            $key = $backup['object_key'];
-            $this->store->delete($key);
-            $this->db->exec('DELETE FROM storage_backups WHERE object_key=?', [$key]);
+        $cutoff = gmdate('Y-m-d\TH:i:s\Z', $time - 30*86400);
+        $catalog = [];
+        foreach ($this->store->backupKeys() as $key) {
+            if (!preg_match(self::KEY, $key, $parts)) continue;
+            $date = \DateTimeImmutable::createFromFormat('!Y-m-d\THis\Z', $parts[1], new \DateTimeZone('UTC'));
+            if ($date && $date->format('Y-m-d\THis\Z') === $parts[1]) {
+                $catalog[$key] = $date->format('Y-m-d\TH:i:s\Z');
+            }
         }
-        $pending = gmdate('Y-m-d\TH:i:s\Z', time() - 86400);
-        // Claim expired drafts before contacting storage, preventing concurrent attachment.
-        $this->db->exec("UPDATE attachments SET state='removed' WHERE state IN ('ready','uploading') AND created_at < ?", [$pending]);
-        foreach ($this->db->all("SELECT * FROM attachments WHERE state='removed' AND (removed_at IS NULL OR removed_at < ?)", [$cutoff]) as $file) {
+        // Never prune on a failed or stale inventory.
+        if (!isset($catalog[$current])) throw new Problem(502, 'Neue Sicherung fehlt im Speicherverzeichnis');
+        foreach ($catalog as $key => $started) {
+            if ($started < $cutoff) {
+                $this->store->delete($key);
+                unset($catalog[$key]);
+            }
+        }
+        $this->db->write(function () use ($catalog, $time): void {
+            $this->db->exec('DELETE FROM storage_backups');
+            foreach ($catalog as $key => $started) {
+                $this->db->exec('INSERT INTO storage_backups VALUES (?,?)', [$key, $started]);
+            }
+            // A draft in a restored snapshot may be attached in a newer backup.
+            $this->db->exec("UPDATE attachments SET state='removed', removed_at=?
+                WHERE (state IN ('ready','uploading') AND created_at < ?) OR (state='removed' AND removed_at IS NULL)",
+                [gmdate('Y-m-d\TH:i:s\Z', $time), gmdate('Y-m-d\TH:i:s\Z', $time - 86400)]);
+        });
+        foreach ($this->db->all("SELECT * FROM attachments WHERE state='removed' AND removed_at < ?", [$cutoff]) as $file) {
             foreach (['original','thumb','image'] as $kind) {
                 $this->store->delete(Attachments::key($file['area_id'],$file['id'],$kind));
             }
@@ -58,11 +78,11 @@ final class Backups
 
     public function restore(string $key, string $target): void
     {
-        if (!preg_match('~^backups/database/[0-9TZ-]+-([a-f0-9]{64})\.sqlite$~D', $key, $match)
+        if (!preg_match(self::KEY, $key, $match)
             || !$target || file_exists($target) || is_link($target) || file_exists($target.'-wal') || file_exists($target.'-shm')) {
             throw new Problem(400, 'Gültiger Sicherungspfad und neuer Zieldateiname erforderlich');
         }
-        $stream = $this->store->get($key,$match[1]);
+        $stream = $this->store->get($key,$match[2]);
         $output = fopen($target,'xb');
         if (!$output) throw new Problem(500,'Zieldatei nicht verfügbar');
         try {

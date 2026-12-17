@@ -11,15 +11,25 @@ services:
 
   web:
     image: nginx:stable-alpine
+    environment:
+      MOCU_TRUSTED_PROXY: "${MOCU_BRIDGE_PREFIX:-172.30.94}.1"
+      NGINX_ENVSUBST_FILTER: "^MOCU_TRUSTED_PROXY"
     depends_on:
       - app
     ports:
       - "127.0.0.1:${MOCU_PROXY_PORT:-8094}:8080"
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/nginx.conf:/etc/nginx/templates/default.conf.template:ro
       - ./public/assets:/app/public/assets:ro
       - ./public/openapi.json:/app/public/openapi.json:ro
     restart: unless-stopped
 
 volumes:
   notes:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: "${MOCU_BRIDGE_PREFIX:-172.30.94}.0/24"
+          gateway: "${MOCU_BRIDGE_PREFIX:-172.30.94}.1"

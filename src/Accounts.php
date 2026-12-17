@@ -22,19 +22,23 @@ final class Accounts
         return $name;
     }
 
-    private function limit(string $action, string $address, ?string $username = null): void
+    private function limit(string $action, string $address, ?string $username = null): int
     {
-        $this->db->write(function () use ($action, $address, $username): void {
+        return $this->db->write(function () use ($action, $address, $username): int {
             $time = time();
             $window = 900;
             $this->db->exec('DELETE FROM auth_attempts WHERE started_at <= ?', [$time - $window]);
+            $ipWindow = $time;
             $limits = ['ip:' . $address => 40];
             if ($username !== null) {
                 $limits['user:' . $username] = 8;
             }
             foreach ($limits as $scope => $limit) {
                 $bucket = hash('sha256', $action . ':' . $scope);
-                $row = $this->db->one('SELECT attempts FROM auth_attempts WHERE bucket = ?', [$bucket]);
+                $row = $this->db->one('SELECT started_at, attempts FROM auth_attempts WHERE bucket = ?', [$bucket]);
+                if ($row && $scope === 'ip:' . $address) {
+                    $ipWindow = (int)$row['started_at'];
+                }
                 if ($row && (int)$row['attempts'] >= $limit) {
                     throw new Problem(429, 'Zu viele Versuche. Bitte warte einige Minuten.');
                 }
@@ -43,6 +47,7 @@ final class Accounts
                     [$bucket, $time],
                 );
             }
+            return $ipWindow;
         });
     }
 
@@ -50,13 +55,18 @@ final class Accounts
     {
         $username = strtolower(trim(str($input['username'] ?? '', 64, 'Benutzername')));
         $password = str($input['password'] ?? '', 128, 'Passwort');
-        $this->limit('login', $address, $username);
+        $ipWindow = $this->limit('login', $address, $username);
         $user = $this->db->one('SELECT id,active,password_hash,auth_version FROM users WHERE username = ?', [$username]);
         $verified = password_verify($password, $user['password_hash'] ?? self::DUMMY_HASH);
         if (!$verified || !$user || !$user['active'] || $user['password_hash'] === null) {
             throw new Problem(401, 'Benutzername oder Passwort stimmt nicht');
         }
-        $this->db->exec('DELETE FROM auth_attempts WHERE bucket = ?', [hash('sha256', 'login:user:' . $username)]);
+        $this->db->write(function () use ($username, $address, $ipWindow): void {
+            $this->db->exec('DELETE FROM auth_attempts WHERE bucket = ?', [hash('sha256', 'login:user:' . $username)]);
+            // Refund only this reservation, preserving other clients' failures and newer windows.
+            $this->db->exec('UPDATE auth_attempts SET attempts = attempts - 1
+                WHERE bucket = ? AND started_at = ? AND attempts > 0', [hash('sha256', 'login:ip:' . $address), $ipWindow]);
+        });
         Auth::signIn($user);
     }
 
