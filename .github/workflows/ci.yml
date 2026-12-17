@@ -14,7 +14,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.5"
-          extensions: curl, mbstring, openssl, pdo_sqlite
+          extensions: curl, gd, mbstring, openssl, pdo_sqlite
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -27,4 +27,5 @@ jobs:
       - name: MoCuNotes prüfen
         run: |
           php tests/integration.php
+          php tests/attachments.php
           node --test tests/connector.test.mjs

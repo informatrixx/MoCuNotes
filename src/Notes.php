@@ -13,8 +13,12 @@ final class Notes
 
     public function active(): void
     {
-        if (!$this->db->one('SELECT id FROM users WHERE id = ? AND active = 1', [$this->actor['id']])) {
+        $user = $this->db->one('SELECT active,auth_version FROM users WHERE id = ?', [$this->actor['id']]);
+        if (!$user || !$user['active']) {
             throw new Problem(403, 'MoCuNotes-Zugang gesperrt');
+        }
+        if ($this->actor['channel'] === 'web' && (int)$user['auth_version'] !== (int)$this->actor['auth_version']) {
+            throw new Problem(401, 'Bitte erneut anmelden');
         }
         if ($this->actor['channel'] === 'token' && !$this->db->one(
             'SELECT id FROM tokens WHERE id = ? AND revoked = 0 AND expires_at > ?',
@@ -40,7 +44,7 @@ final class Notes
     public function areas(): array
     {
         return $this->db->all(
-            "SELECT a.id,a.name,CASE WHEN a.owner_id = ? THEN 'owner' ELSE m.role END AS role
+            "SELECT a.id,a.name,a.icon,a.color,a.background,CASE WHEN a.owner_id = ? THEN 'owner' ELSE m.role END AS role
              FROM areas a LEFT JOIN memberships m ON m.area_id = a.id AND m.user_id = ?
              WHERE a.owner_id = ? OR m.user_id IS NOT NULL ORDER BY a.name,a.id",
             array_fill(0, 3, $this->actor['id']),
@@ -64,17 +68,74 @@ final class Notes
         return $area;
     }
 
-    public function newArea(array $input): array
+    public function newArea(array $input, string $key = ''): array
     {
-        $this->web();
+        $token = $this->actor['token_id'] ?? null;
+        if ($token !== null && !preg_match('/^[a-zA-Z0-9._:-]{8,100}$/D', $key)) {
+            throw new Problem(422, 'Idempotency-Key ist erforderlich');
+        }
         $name = trim(str($input['name'] ?? null, 120, 'Name', true));
-        return $this->db->write(function () use ($name): array {
+        $appearance = array_intersect_key($input, ['icon' => true, 'color' => true, 'background' => true]);
+        if ($appearance !== []) {
+            $this->web();
+        }
+        [$icon, $color, $background] = self::areaAppearance($appearance);
+        return $this->db->write(function () use ($name, $token, $key, $icon, $color, $background): array {
             $this->active();
+            if ($token !== null) {
+                $request = $this->db->one('SELECT area_id,name FROM area_requests WHERE token_id = ? AND request_key = ?', [$token, $key]);
+                if ($request) {
+                    if ($request['name'] !== $name) {
+                        throw new Problem(409, 'Idempotency-Key wurde bereits für einen anderen Inhalt verwendet');
+                    }
+                    return ['id' => $request['area_id'], 'name' => $name, 'role' => 'owner'];
+                }
+            }
             $area = id();
-            $this->db->exec('INSERT INTO areas VALUES (?,?,?)', [$area, $this->actor['id'], $name]);
+            $this->db->exec('INSERT INTO areas (id,owner_id,name,icon,color,background) VALUES (?,?,?,?,?,?)',
+                [$area, $this->actor['id'], $name, $icon, $color, $background]);
             $this->db->exec('INSERT INTO calendars (id,area_id,name) VALUES (?,?,?)', [id(), $area, 'Kalender']);
             $this->audit('area.create', $area);
+            if ($token !== null) {
+                $this->db->exec('INSERT INTO area_requests (token_id,request_key,name,area_id) VALUES (?,?,?,?)',
+                    [$token, $key, $name, $area]);
+            }
             return ['id' => $area, 'name' => $name, 'role' => 'owner'];
+        });
+    }
+
+    private static function areaAppearance(array $input): array
+    {
+        ['icon' => $icon, 'color' => $color, 'background' => $background] =
+            $input + ['icon' => 'folder', 'color' => '#6545af', 'background' => null];
+        static $icons;
+        if ($icons === null) {
+            $catalog = decode(file_get_contents(dirname(__DIR__) . '/public/assets/area-icons.json'));
+            $icons = array_column(array_merge(...array_values($catalog)), 0);
+        }
+        if (!in_array($icon, $icons, true)) {
+            throw new Problem(422, 'Unbekanntes Bereichssymbol');
+        }
+        if (!is_string($color) || !preg_match('/^#[0-9a-f]{6}$/iD', $color)) {
+            throw new Problem(422, 'Ungültige Symbolfarbe');
+        }
+        if ($background !== null && $background !== 'transparent'
+            && (!is_string($background) || !preg_match('/^#[0-9a-f]{6}$/iD', $background))) {
+            throw new Problem(422, 'Ungültige Hintergrundfarbe');
+        }
+        return [$icon, strtolower($color), $background === null ? null : strtolower($background)];
+    }
+
+    public function updateAreaAppearance(string $id, array $input): array
+    {
+        $this->web();
+        return $this->db->write(function () use ($id, $input): array {
+            $this->active();
+            $area = $this->area($id, 'owner');
+            [$icon, $color, $background] = self::areaAppearance($input + $area);
+            $this->db->exec('UPDATE areas SET icon = ?,color = ?,background = ? WHERE id = ?', [$icon, $color, $background, $id]);
+            $this->audit('area.appearance', $id);
+            return ['id' => $id, 'icon' => $icon, 'color' => $color, 'background' => $background];
         });
     }
 
@@ -128,6 +189,11 @@ final class Notes
             if (!$this->db->exec('UPDATE users SET active = ? WHERE id = ?', [(int)$active, $user])->rowCount()) {
                 throw new Problem(404, 'Konto nicht gefunden');
             }
+            if (!$active) {
+                $this->db->exec('UPDATE users SET auth_version = auth_version + 1 WHERE id = ?', [$user]);
+                $this->db->exec('UPDATE tokens SET revoked = 1 WHERE user_id = ?', [$user]);
+                $this->db->exec('DELETE FROM password_links WHERE user_id = ?', [$user]);
+            }
             $this->audit($active ? 'user.enable' : 'user.disable', $user);
             return ['id' => $user, 'active' => $active];
         });
@@ -139,16 +205,38 @@ final class Notes
         return $this->db->all('SELECT id,name,archived,version FROM calendars WHERE area_id = ? ORDER BY name,id', [$area]);
     }
 
-    public function changeCalendar(string $area, ?string $calendar, array $input, ?int $version): array
+    public function changeCalendar(string $area, ?string $calendar, array $input, ?int $version, string $key = ''): array
     {
-        return $this->db->write(function () use ($area, $calendar, $input, $version): array {
+        $token = $calendar === null && $key !== '' ? ($this->actor['token_id'] ?? null) : null;
+        if ($token !== null && !preg_match('/^[a-zA-Z0-9._:-]{8,100}$/D', $key)) {
+            throw new Problem(422, 'Ungültiger Idempotency-Key');
+        }
+        return $this->db->write(function () use ($area, $calendar, $input, $version, $key, $token): array {
             $this->active();
             $this->area($area, 'editor');
             if ($calendar === null) {
-                $calendar = id();
                 $name = trim(str($input['name'] ?? null, 120, 'Name', true));
+                if ($token !== null) {
+                    $request = $this->db->one(
+                        'SELECT calendar_id,name FROM calendar_requests WHERE token_id = ? AND area_id = ? AND request_key = ?',
+                        [$token, $area, $key],
+                    );
+                    if ($request) {
+                        if ($request['name'] !== $name) {
+                            throw new Problem(409, 'Idempotency-Key wurde bereits für einen anderen Inhalt verwendet');
+                        }
+                        return $this->calendar($area, $request['calendar_id']);
+                    }
+                }
+                $calendar = id();
                 $this->db->exec('INSERT INTO calendars (id,area_id,name) VALUES (?,?,?)', [$calendar, $area, $name]);
                 $this->audit('calendar.create', $calendar);
+                if ($token !== null) {
+                    $this->db->exec(
+                        'INSERT INTO calendar_requests (token_id,area_id,request_key,name,calendar_id) VALUES (?,?,?,?,?)',
+                        [$token, $area, $key, $name, $calendar],
+                    );
+                }
             } else {
                 $old = $this->calendar($area, $calendar);
                 $this->matchVersion($old, $version);
@@ -193,8 +281,22 @@ final class Notes
     public function present(array $row): array
     {
         unset($row['search_text']);
+        $row['attachments'] = (new Attachments($this))->items($row['id']);
         $row['archived'] = (bool)$row['archived'];
         return array_replace($row, ['data' => decode($row['data'])]);
+    }
+
+    public function labels(string $area): array
+    {
+        $this->area($area);
+        $rows = $this->db->all(
+            "SELECT DISTINCT label.value AS name
+             FROM entries JOIN json_each(entries.data, '$.labels') AS label
+             WHERE area_id = ? AND label.type = 'text'
+             ORDER BY name COLLATE NOCASE,name",
+            [$area],
+        );
+        return array_column($rows, 'name');
     }
 
     public function entries(string $area, array $query): array
@@ -252,21 +354,10 @@ final class Notes
         $calendar = null;
         switch ($type) {
             case 'note':
-                $data['format'] = $fields['format'] ?? 'text';
-                if (!in_array($data['format'], ['text', 'checklist'], true)) {
-                    throw new Problem(422, 'Ungültiges Notizformat');
-                }
-                $items = $data['format'] === 'checklist' ? ($fields['items'] ?? []) : [];
-                if (!is_array($items) || !array_is_list($items) || count($items) > 100) {
-                    throw new Problem(422, 'Maximal 100 Checklistenpunkte sind möglich');
-                }
-                $data['items'] = array_map(static function ($item): array {
-                    if (!is_array($item)) {
-                        throw new Problem(422, 'Ungültiger Checklistenpunkt');
-                    }
-                    return ['text' => str($item['text'] ?? null, 1000, 'Checklistenpunkt', true),
-                        'done' => flag($item['done'] ?? false, 'done')];
-                }, $items);
+                $content = array_key_exists('blocks', $fields)
+                    ? NoteContent::rich($fields['blocks'])
+                    : NoteContent::legacy($fields);
+                $data = array_replace($data, $content);
                 break;
             case 'task':
                 $data['due'] = ($fields['due'] ?? null) === null ? null : dateOnly($fields['due']);
@@ -316,6 +407,7 @@ final class Notes
             [$id, $area, $calendar, $type, $title, encode($data), $this->searchText($title, $data),
                 (int)$archived, now(), now(), $calendar === null ? null : ($uid ?? $id . '@mocunotes')],
         );
+        (new Attachments($this))->sync($area, $id, $type, $input);
         $this->audit('entry.create', $id);
         return $this->present($this->row($area, $id));
     }
@@ -364,7 +456,8 @@ final class Notes
             if (!is_array($patch)) {
                 throw new Problem(422, 'Ungültiger Inhalt');
             }
-            $input['data'] = array_replace(decode($old['data']), $patch);
+            $oldData = decode($old['data']);
+            $input['data'] = $old['type'] === 'note' ? NoteContent::patch($oldData, $patch) : array_replace($oldData, $patch);
             [$title, $data, $calendar, $archived] = $this->normalized($area, $old['type'], array_replace($old, [
                 'archived' => (bool)$old['archived'],
             ], $input));
@@ -378,6 +471,7 @@ final class Notes
                 'UPDATE entries SET title = ?,data = ?,search_text = ?,calendar_id = ?,archived = ?,version = version + 1,updated_at = ? WHERE id = ?',
                 [$title, encode($data), $this->searchText($title, $data), $calendar, (int)$archived, now(), $entry],
             );
+            (new Attachments($this))->sync($area, $entry, $old['type'], $input);
             $this->audit('entry.update', $entry);
             return $this->present($this->row($area, $entry));
         });

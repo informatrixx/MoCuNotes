@@ -17,6 +17,24 @@ try {
             $db->migrate();
             echo "Migrationen angewendet.\n";
             break;
+        case 'bootstrap-admin':
+            $result = (new Accounts($db))->create(['username' => $argv[2] ?? null, 'name' => $argv[3] ?? null]);
+            echo encode($result) . PHP_EOL;
+            break;
+        case 'password-link':
+            echo encode((new Accounts($db))->reset($argv[2] ?? '', $argv[3] ?? null)) . PHP_EOL;
+            break;
+        case 'nightly':
+        case 'restore':
+            require_once dirname(__DIR__) . '/src/Backups.php';
+            $backups = new Backups($db, new Storage());
+            if ($argv[1] === 'nightly') {
+                echo $backups->nightly($path) . PHP_EOL;
+            } else {
+                $backups->restore($argv[2] ?? '', $argv[3] ?? '');
+                echo "Sicherung und Anhänge geprüft.\n";
+            }
+            break;
         case 'backup':
             $target = $argv[2] ?? '';
             if ($target === '' || !is_dir(dirname($target)) || file_exists($target) || is_link($target)) {
@@ -30,7 +48,7 @@ try {
             echo "Backup erstellt und geprüft.\n";
             break;
         default:
-            throw new \RuntimeException('Verwendung: php bin/manage.php migrate | backup DATEI');
+            throw new \RuntimeException('Verwendung: php bin/manage.php migrate | nightly | restore OBJEKT NEUE_DATEI | backup DATEI | bootstrap-admin BENUTZERNAME NAME | password-link KONTO-ID [BENUTZERNAME]');
     }
 } catch (\Throwable $failure) {
     fwrite(STDERR, $failure->getMessage() . PHP_EOL);

@@ -3,11 +3,11 @@
   "info": {
     "title": "MoCuNotes API",
     "version": "0.1.0",
-    "description": "Browser-Schreibzugriffe benötigen zusätzlich X-CSRF-Token aus /me. Bearer-Token übernehmen die aktuellen Bereichsrechte des jeweiligen Kontos."
+    "description": "Browser-Schreibzugriffe benötigen X-CSRF-Token aus /me oder /auth/csrf. Bearer-Token übernehmen die aktuellen Bereichsrechte des jeweiligen Kontos."
   },
   "servers": [
     {
-      "url": "/api/v1"
+      "url": "./api/v1"
     }
   ],
   "security": [
@@ -136,6 +136,15 @@
                               "reader",
                               "editor"
                             ]
+                          },
+                          "icon": {
+                            "$ref": "#/components/schemas/AreaIcon"
+                          },
+                          "color": {
+                            "$ref": "#/components/schemas/AreaColor"
+                          },
+                          "background": {
+                            "$ref": "#/components/schemas/AreaBackground"
                           }
                         }
                       }
@@ -159,6 +168,18 @@
       },
       "post": {
         "summary": "Bereich anlegen",
+        "description": "Ein Schreibtoken kann einen Bereich für sein eigenes Konto anlegen. Dabei ist Idempotency-Key erforderlich. Bei einer Web-Sitzung wird weiterhin ein CSRF-Token verwendet. Symbol, Symbolfarbe und Hintergrund können beim Anlegen mit einer Web-Sitzung gesetzt werden.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "Bei Bearer-Authentifizierung erforderlich. Denselben Schlüssel für eine Wiederholung desselben Aufrufs verwenden.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{8,100}$"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": "Erfolg",
@@ -202,6 +223,15 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "icon": {
+                    "$ref": "#/components/schemas/AreaIcon"
+                  },
+                  "color": {
+                    "$ref": "#/components/schemas/AreaColor"
+                  },
+                  "background": {
+                    "$ref": "#/components/schemas/AreaBackground"
                   }
                 }
               }
@@ -212,8 +242,90 @@
           {
             "session": [],
             "csrf": []
+          },
+          {
+            "bearer": []
           }
         ]
+      }
+    },
+    "/areas/{area_id}/appearance": {
+      "patch": {
+        "summary": "Bereichssymbol, Symbolfarbe und Hintergrund ändern",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "icon": {
+                    "$ref": "#/components/schemas/AreaIcon"
+                  },
+                  "color": {
+                    "$ref": "#/components/schemas/AreaColor"
+                  },
+                  "background": {
+                    "$ref": "#/components/schemas/AreaBackground"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Gespeichertes Aussehen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "icon": {
+                      "$ref": "#/components/schemas/AreaIcon"
+                    },
+                    "color": {
+                      "$ref": "#/components/schemas/AreaColor"
+                    },
+                    "background": {
+                      "$ref": "#/components/schemas/AreaBackground"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Berechtigte Web-Sitzung des Bereichseigentümers erforderlich"
+          },
+          "404": {
+            "description": "Bereich nicht gefunden"
+          },
+          "422": {
+            "description": "Symbol oder Farbe ungültig"
+          }
+        }
       }
     },
     "/areas/{area_id}/members": {
@@ -739,6 +851,7 @@
       },
       "post": {
         "summary": "Kalender anlegen",
+        "description": "Für Wiederholungen eines Aufrufs mit Schreibtoken kann derselbe Idempotency-Key erneut gesendet werden.",
         "responses": {
           "201": {
             "description": "Erfolg",
@@ -811,6 +924,14 @@
             "schema": {
               "type": "string",
               "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{8,100}$"
             }
           }
         ]
@@ -1186,6 +1307,19 @@
                           },
                           "admin": {
                             "type": "integer"
+                          },
+                          "username": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "password_set": {
+                            "type": "integer",
+                            "enum": [
+                              0,
+                              1
+                            ]
                           }
                         }
                       }
@@ -1211,6 +1345,74 @@
             "session": []
           }
         ]
+      },
+      "post": {
+        "summary": "Lokales Konto anlegen und Einmal-Link ausstellen",
+        "responses": {
+          "201": {
+            "description": "Erfolg",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "link": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Fehler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "username"
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "/users/{user_id}": {
@@ -1448,6 +1650,449 @@
           }
         ]
       }
+    },
+    "/auth/csrf": {
+      "get": {
+        "summary": "CSRF-Token für die Browseranmeldung",
+        "responses": {
+          "200": {
+            "description": "Erfolg",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "csrf": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Fehler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "summary": "Mit einem lokalen Konto anmelden",
+        "responses": {
+          "200": {
+            "description": "Erfolg",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Fehler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "username",
+                  "password"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password": {
+      "post": {
+        "summary": "Mit einem Einmal-Link ein Passwort setzen",
+        "responses": {
+          "200": {
+            "description": "Erfolg",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Fehler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "password"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{user_id}/password-link": {
+      "post": {
+        "summary": "Einmal-Link für ein Konto ausstellen",
+        "responses": {
+          "201": {
+            "description": "Erfolg",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "link": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Fehler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ]
+      }
+    },
+    "/areas/{area_id}/labels": {
+      "get": {
+        "summary": "Bekannte Labels eines zugänglichen Bereichs",
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verwendete Labels, alphabetisch und ohne Duplikate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bereich nicht gefunden"
+          }
+        }
+      }
+    },
+    "/areas/{area_id}/uploads": {
+      "put": {
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-File-Name",
+            "required": true,
+            "description": "URL-kodierter Dateiname",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "1 Byte bis 25 MiB",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/areas/{area_id}/entries/{entry_id}/attachments": {
+      "get": {
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Attachment"
+                      },
+                      "maxItems": 10
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/areas/{area_id}/entries/{entry_id}/attachments/{attachment_id}/{kind}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "original",
+                "thumb",
+                "image"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/status": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "last_backup": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1560,6 +2205,14 @@
                   "integer",
                   "null"
                 ]
+              },
+              "blocks": {
+                "type": "array",
+                "maxItems": 300,
+                "items": {
+                  "$ref": "#/components/schemas/NoteBlock"
+                },
+                "description": "Geordnete Absätze, Checkpunkte, Aufzählungspunkte und nummerierte Punkte mit optionaler Textformatierung. Wenn angegeben, werden text, items und format daraus abgeleitet."
               }
             }
           },
@@ -1587,6 +2240,13 @@
               "string",
               "null"
             ]
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "maxItems": 10
           }
         }
       },
@@ -1688,8 +2348,26 @@
                   "integer",
                   "null"
                 ]
+              },
+              "blocks": {
+                "type": "array",
+                "maxItems": 300,
+                "items": {
+                  "$ref": "#/components/schemas/NoteBlock"
+                },
+                "description": "Geordnete Absätze, Checkpunkte, Aufzählungspunkte und nummerierte Punkte mit optionaler Textformatierung. Wenn angegeben, werden text, items und format daraus abgeleitet."
               }
             }
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "description": "Vollständige Liste der IDs. Beim PATCH ohne dieses Feld bleiben Anhänge unverändert."
           }
         },
         "required": [
@@ -1795,8 +2473,122 @@
                   "integer",
                   "null"
                 ]
+              },
+              "blocks": {
+                "type": "array",
+                "maxItems": 300,
+                "items": {
+                  "$ref": "#/components/schemas/NoteBlock"
+                },
+                "description": "Geordnete Absätze, Checkpunkte, Aufzählungspunkte und nummerierte Punkte mit optionaler Textformatierung. Wenn angegeben, werden text, items und format daraus abgeleitet."
               }
             }
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "description": "Vollständige Liste der IDs. Beim PATCH ohne dieses Feld bleiben Anhänge unverändert."
+          }
+        }
+      },
+      "NoteBlock": {
+        "type": "object",
+        "required": [
+          "kind",
+          "runs"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "check",
+              "bullet",
+              "number"
+            ]
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Erledigt-Status eines Checklistenpunkts"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "bold": {
+                  "type": "boolean"
+                },
+                "italic": {
+                  "type": "boolean"
+                },
+                "underline": {
+                  "type": "boolean"
+                },
+                "color": {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "green",
+                    "red"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "AreaIcon": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "description": "Schlüssel aus assets/area-icons.json.",
+        "default": "folder"
+      },
+      "AreaColor": {
+        "type": "string",
+        "pattern": "^#[0-9a-fA-F]{6}$",
+        "default": "#6545af"
+      },
+      "AreaBackground": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^(?:#[0-9a-fA-F]{6}|transparent)$",
+        "description": "Hintergrundfarbe als Hexwert, transparent für einen transparenten Hintergrund oder null für automatische Darstellung.",
+        "default": null
+      },
+      "Attachment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "preview": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ]
           }
         }
       }

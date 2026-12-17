@@ -8,7 +8,7 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('Cache-Control: no-store');
 
 function answer(mixed $value, int $status = 200): never
@@ -62,6 +62,10 @@ $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 try {
+    $base = basePath();
+    if ($base !== '' && is_string($path)) {
+        $path = str_starts_with($path, $base . '/') ? substr($path, strlen($base)) : null;
+    }
     if ($method === 'GET' && $path === '/') {
         header('Content-Type: text/html; charset=utf-8');
         require __DIR__ . '/app.html';
@@ -72,15 +76,6 @@ try {
         $db->exec('SELECT id FROM users LIMIT 1');
         answer(['status' => 'ok']);
     }
-    if ($path === '/auth/login' && $method === 'GET') {
-        header('Location: ' . (new Oidc())->start(), true, 303);
-        exit;
-    }
-    if ($path === '/auth/callback' && $method === 'GET') {
-        (new Oidc())->finish($db, $_GET);
-        header('Location: /', true, 303);
-        exit;
-    }
     if (!is_string($path) || !str_starts_with($path, '/api/v1/')) {
         throw new Problem(404, 'Seite nicht gefunden');
     }
@@ -89,14 +84,41 @@ try {
         throw new Problem(405, 'HTTP-Methode nicht unterstützt');
     }
     if ($route === 'logout' && $method === 'POST') {
+        Auth::signOut();
+        answer(['ok' => true]);
+    }
+    if ($route === 'auth/csrf' && $method === 'GET') {
+        answer(['csrf' => Auth::csrf()]);
+    }
+    $accounts = new Accounts($db);
+    if ($method === 'POST' && in_array($route, ['auth/login', 'auth/password'], true)) {
         Auth::verifyCsrf();
-        $_SESSION = [];
-        session_destroy();
+        $input = readBody();
+        $address = $_SERVER['REMOTE_ADDR'] ?? '';
+        if ($route === 'auth/login') {
+            $accounts->login($input, $address);
+        } else {
+            $accounts->setPassword($input, $address);
+        }
         answer(['ok' => true]);
     }
     $actor = Auth::actor($db, $method !== 'GET');
     $notes = new Notes($db, $actor);
     $calendar = new Calendar($notes);
+    if ($route === 'storage/status' && $method === 'GET') {
+        $notes->web(true);
+        answer(['last_backup' => $db->one('SELECT MAX(started_at) AS latest FROM storage_backups')['latest']]);
+    }
+    if ($method === 'PUT' && preg_match('~^areas/([a-f0-9]{32})/uploads$~D', $route, $parts)) {
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        answer((new Attachments($notes))->upload($parts[1]), 201);
+    }
+    if ($method === 'GET' && preg_match('~^areas/([a-f0-9]{32})/entries/([a-f0-9]{32})/attachments(?:/([a-f0-9]{32})/(original|thumb|image))?$~D', $route, $parts)) {
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        $files = new Attachments($notes);
+        if (isset($parts[3])) $files->download($parts[1], $parts[2], $parts[3], $parts[4]);
+        answer(['items' => $notes->entry($parts[1], $parts[2])['attachments']]);
+    }
     if ($route === 'me' && $method === 'GET') {
         $notes->web();
         answer([
@@ -110,12 +132,31 @@ try {
             answer(['items' => $notes->areas()]);
         }
         if ($method === 'POST') {
-            answer($notes->newArea(readBody()), 201);
+            answer($notes->newArea(readBody(), $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ''), 201);
         }
     }
-    if ($route === 'users' && $method === 'GET') {
-        $notes->web(true);
-        answer(['items' => $db->all('SELECT id,name,email,subject,active,admin FROM users ORDER BY name,id')]);
+    if ($method === 'PATCH' && preg_match('~^areas/([a-f0-9]{32})/appearance$~D', $route, $parts)) {
+        answer($notes->updateAreaAppearance($parts[1], readBody()));
+    }
+    if ($method === 'GET' && preg_match('~^areas/([a-f0-9]{32})/labels$~D', $route, $parts)) {
+        answer(['items' => $notes->labels($parts[1])]);
+    }
+    if ($route === 'users') {
+        if ($method === 'GET') {
+            $notes->web(true);
+            answer(['items' => $db->all(
+                'SELECT id,name,email,subject,active,admin,username,password_hash IS NOT NULL AS password_set
+                 FROM users ORDER BY name,id'
+            )]);
+        }
+        if ($method === 'POST') {
+            answer($accounts->create(readBody(), $notes), 201);
+        }
+    }
+    if ($method === 'POST' && preg_match('~^users/([a-f0-9]{32})/password-link$~D', $route, $parts)) {
+        $input = readBody();
+        $username = isset($input['username']) ? str($input['username'], 64, 'Benutzername') : null;
+        answer($accounts->reset($parts[1], $username, $notes), 201);
     }
     if ($method === 'PATCH' && preg_match('~^users/([a-f0-9]{32})$~D', $route, $parts)) {
         answer($notes->setAccess($parts[1], readBody()));
@@ -190,7 +231,7 @@ try {
                 answer(['items' => $notes->calendars($area)]);
             }
             if ($item === null && $method === 'POST') {
-                resource($notes->changeCalendar($area, null, readBody(), null), 201);
+                resource($notes->changeCalendar($area, null, readBody(), null, $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ''), 201);
             }
             if ($item !== null && $operation === null && $method === 'PATCH') {
                 resource($notes->changeCalendar($area, $item, readBody(), version()));

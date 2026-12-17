@@ -3,54 +3,75 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f6fb">
+  <meta name="theme-color" content="#f6f7fa">
   <title>MoCuNotes</title>
-  <link rel="stylesheet" href="/assets/app.css">
-  <script type="module" src="/assets/app.js"></script>
+  <link rel="icon" type="image/png" sizes="48x48" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/app.css">
+  <script type="module" src="assets/app.js"></script>
 </head>
 <body>
   <header id="top">
-    <a class="brand" href="/">MoCu<span>Notes</span></a>
-    <div id="account" class="toolbar" hidden>
-      <span id="account-name"></span>
-      <button id="manage-tokens" class="quiet">API-Zugänge</button>
-      <button id="manage-users" class="quiet" hidden>Zugänge</button>
-      <button id="logout" class="quiet">Abmelden</button>
-    </div>
+    <a class="brand" href="./"><span class="brand-icon" data-ui-icon="note" aria-hidden="true"></span><span>MoCu<span class="brand-accent">Notes</span></span></a>
+    <details id="account" hidden>
+      <summary class="account-trigger"><span data-ui-icon="user" aria-hidden="true"></span><span id="account-name"></span><span data-ui-icon="chevron-down" aria-hidden="true"></span></summary>
+      <div class="account-menu">
+        <button id="manage-tokens" type="button"><span data-ui-icon="key" aria-hidden="true"></span>API-Zugänge</button>
+        <button id="manage-users" type="button" hidden><span data-ui-icon="users" aria-hidden="true"></span>Zugänge</button>
+        <button id="logout" type="button"><span data-ui-icon="logout" aria-hidden="true"></span>Abmelden</button>
+      </div>
+    </details>
   </header>
   <section id="welcome" class="welcome" hidden aria-labelledby="welcome-title">
-    <h1 id="welcome-title">Notizen, Aufgaben und Kalender für dein Team</h1>
-    <p id="welcome-message">Melde dich mit deinem Keycloak-Konto an.</p>
-    <a class="button primary" href="/auth/login">Mit Keycloak anmelden</a>
+    <h1 id="welcome-title">Anmelden</h1>
+    <p id="welcome-message" role="status" hidden></p>
+    <form id="login-form" class="stack">
+      <label>Benutzername<input name="username" autocomplete="username" maxlength="64" required></label>
+      <label>Passwort<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+      <div><button class="primary">Anmelden</button></div>
+    </form>
   </section>
   <main id="workspace" hidden>
     <aside class="sidebar">
-      <div class="section-title"><h2>Bereiche</h2><button id="new-area" class="quiet" aria-label="Bereich anlegen" title="Bereich anlegen">＋</button></div>
+      <div class="section-title"><h2>Bereiche</h2><button id="new-area" class="quiet icon-button" aria-label="Bereich anlegen" title="Bereich anlegen"><span data-ui-icon="plus" aria-hidden="true"></span></button></div>
       <nav id="areas" aria-label="Bereiche"></nav>
     </aside>
     <section class="content" id="area-content" hidden>
-      <div class="section-title">
+      <div class="section-title area-heading">
         <h1 id="area-title"></h1>
         <div class="toolbar">
-          <button id="members" class="quiet" hidden>Freigaben</button>
-          <button id="new-entry" class="primary">＋ Eintrag</button>
+          <button id="area-appearance" class="quiet icon-button" aria-label="Bereichssymbol ändern" title="Bereichssymbol ändern" hidden><span data-ui-icon="palette" aria-hidden="true"></span></button>
+          <button id="members" class="quiet" hidden><span data-ui-icon="users" aria-hidden="true"></span>Freigaben</button>
+          <button id="new-entry" class="primary"><span data-ui-icon="plus" aria-hidden="true"></span>Eintrag</button>
         </div>
       </div>
-      <nav id="views" aria-label="Ansichten">
-        <button data-view="note">Notizen</button><button data-view="task">Aufgaben</button>
-        <button data-view="calendar">Kalender</button><button data-view="archive">Archiv</button>
-      </nav>
-      <form id="filters" class="toolbar">
-        <label><span class="sr-only">Suchen</span><input id="query" type="search" placeholder="Titel oder Inhalt suchen"></label>
-        <label><span class="sr-only">Label filtern</span><input id="label" placeholder="Label filtern"></label>
-        <button class="quiet">Suchen</button>
-      </form>
-      <div id="calendar-toolbar" class="toolbar" hidden>
-        <button id="previous-month" class="quiet" aria-label="Voriger Monat">‹</button>
-        <h2 id="month-title"></h2>
-        <button id="next-month" class="quiet" aria-label="Nächster Monat">›</button>
-        <label><span class="sr-only">Kalender filtern</span><select id="calendar-filter"></select></label>
-        <button id="calendar-settings" class="quiet">Kalender verwalten</button>
+      <div class="view-toolbar">
+        <nav id="views" aria-label="Ansichten">
+          <button data-view="note"><span data-ui-icon="note" aria-hidden="true"></span>Notizen</button>
+          <button data-view="task"><span data-ui-icon="task" aria-hidden="true"></span>Aufgaben</button>
+          <button data-view="calendar"><span data-ui-icon="event" aria-hidden="true"></span>Kalender</button>
+          <button data-view="archive"><span data-ui-icon="archive" aria-hidden="true"></span>Archiv</button>
+        </nav>
+        <form id="filters">
+          <label><span class="sr-only">Titel oder Inhalt suchen</span><input id="query" type="search" placeholder="Suchen …"></label>
+          <label><span class="sr-only">Label filtern</span><input id="label" placeholder="Label"></label>
+          <button aria-label="Suchen" title="Suchen"><span data-ui-icon="search" aria-hidden="true"></span></button>
+        </form>
+        <div id="calendar-toolbar" class="toolbar" hidden>
+          <div class="month-nav">
+            <button id="previous-month" aria-label="Voriger Monat"><span data-ui-icon="chevron-left" aria-hidden="true"></span></button>
+            <h2 id="month-title"></h2>
+            <button id="next-month" aria-label="Nächster Monat"><span data-ui-icon="chevron-right" aria-hidden="true"></span></button>
+          </div>
+          <button id="calendar-today" class="quiet" type="button">Heute</button>
+          <div id="calendar-modes" role="group" aria-label="Kalenderansicht">
+            <button type="button" data-calendar-mode="month" aria-pressed="true">Monat</button>
+            <button type="button" data-calendar-mode="week" aria-pressed="false">Woche</button>
+            <button type="button" data-calendar-mode="day" aria-pressed="false">Tag</button>
+            <button type="button" data-calendar-mode="list" aria-pressed="false">Liste</button>
+          </div>
+          <label><span class="sr-only">Kalender filtern</span><select id="calendar-filter"></select></label>
+          <button id="calendar-settings" aria-label="Kalender verwalten" title="Kalender verwalten"><span data-ui-icon="settings" aria-hidden="true"></span></button>
+        </div>
       </div>
       <div id="results"></div>
       <button id="more" class="quiet" hidden>Weitere Einträge laden</button>
@@ -58,10 +79,10 @@
     <section id="no-area" class="content" hidden><h1>Gemeinsam organisieren</h1><p>Lege einen Bereich an oder lass dich zu einem Bereich einladen.</p><button id="first-area" class="primary">Bereich anlegen</button></section>
   </main>
   <output id="notice" role="status" aria-live="polite"></output>
-  <dialog id="dialog">
+  <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="section-title">
       <h2 id="dialog-title"></h2>
-      <button id="dialog-close" class="quiet" aria-label="Schließen">×</button>
+      <button id="dialog-close" class="quiet icon-button" aria-label="Schließen" title="Schließen"><span data-ui-icon="close" aria-hidden="true"></span></button>
     </div>
     <p id="dialog-error" role="alert" hidden></p>
     <div id="dialog-body"></div>

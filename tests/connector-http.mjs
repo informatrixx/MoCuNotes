@@ -21,6 +21,24 @@ async function tool(name, args) {
   return reply.result.structuredContent;
 }
 
+const newAreaInput = {name: 'Adapter-Testbereich', operation_key: 'connector-area-demo'};
+const newArea = await tool('create_area', newAreaInput);
+const newAreaArgs = {area_id: newArea.id};
+assert.equal(newArea.role, 'owner');
+assert.deepEqual(await tool('create_area', newAreaInput), newArea);
+assert.equal((await tool('list_areas', {})).items.filter(({id}) => id === newArea.id).length, 1);
+assert.equal((await tool('list_calendars', newAreaArgs)).items.length, 1);
+const calendarInput = {...newAreaArgs, name: 'Testkalender', operation_key: 'connector-calendar-demo'};
+const calendar = await tool('create_calendar', calendarInput);
+assert.deepEqual(await tool('create_calendar', calendarInput), calendar);
+const calendarArgs = {...newAreaArgs, calendar_id: calendar.id};
+const archived = await tool('update_calendar', {...calendarArgs, version: calendar.version, name: 'Umbenannt', archived: true});
+assert.equal(archived.name, 'Umbenannt');
+assert.equal(archived.archived, 1);
+const restored = await tool('update_calendar', {...calendarArgs, version: archived.version, archived: false});
+assert.equal(restored.archived, 0);
+assert.equal((await tool('list_calendars', newAreaArgs)).items.length, 2);
+
 const created = await tool('create_entry', {area_id, type: 'note', title: 'Aus ChatGPT-Adapter', operation_key: 'connector-http-demo'});
 const entry_id = created.id;
 let data = await tool('search_entries', {area_id, q: 'Aus ChatGPT-Adapter'});
